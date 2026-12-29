@@ -5,6 +5,7 @@
  * Script Properties used:
  *   TEXTING       OFF (default), TEST or ON
  *   TEST_NUMBERS  comma-separated numbers that may receive texts in TEST mode
+ *   DB            id of the TC database sheet, filled in by makeSignups
  *   SIGNUPS       id of the sign-up sheet, filled in by makeSignups
  *   RC_CLIENT_ID, RC_CLIENT_SECRET, RC_JWT, RC_NUMBER   RingCentral app and studio number
  */
@@ -27,10 +28,27 @@ var TABS = {
 };
 
 /* ---------- sheet helpers ---------- */
-var memo_ = {};
-function sh_(n) { return SpreadsheetApp.getActive().getSheetByName(n); }
+var memo_ = {}, book_ = null, fast_ = null, dirty_ = {};
+function sh_(n) { return (book_ = book_ || SpreadsheetApp.getActive()).getSheetByName(n); }
+/**
+ * Reading every tab takes seconds, so pages are drawn from a short-lived copy. Each tab has a version that
+ * changes after every write, and a copy only counts if its version matches. Changes never use the copies.
+ */
+var QUICK = ['Teams', 'Staff', 'Members', 'States', 'Posts', 'Comments', 'Cheers', 'Outreach', 'Outbox', 'Texts', 'Replies', 'Sessions'];
+function quick_() { memo_ = {}; fast_ = CacheService.getScriptCache().getAll(QUICK.map(function (n) { return 'v:' + n; }).concat(QUICK.map(function (n) { return 'd:' + n; }))); }
+function commit_() {
+  SpreadsheetApp.flush(); var v = {}; Object.keys(dirty_).forEach(function (n) { v['v:' + n] = Utilities.getUuid(); });
+  if (Object.keys(v).length) CacheService.getScriptCache().putAll(v, 21600); dirty_ = {};
+}
 function rows_(n) {
   if (memo_[n]) return memo_[n];
+  var ver = fast_ && (fast_['v:' + n] || '0');
+  if (fast_ && fast_['d:' + n]) { var d = JSON.parse(fast_['d:' + n]); if (d.v === ver) return (memo_[n] = d.r); }
+  var r = read_(n);
+  if (fast_ && QUICK.indexOf(n) >= 0) try { CacheService.getScriptCache().put('d:' + n, JSON.stringify({ v: ver, r: r }), 120); } catch (e) { /* too big to copy, which is fine */ }
+  return r;
+}
+function read_(n) {
   var v = sh_(n).getDataRange().getValues(), h = TABS[n];
   return (memo_[n] = v.slice(1).map(function (r, i) {
     var o = { _r: i + 2 };
@@ -45,13 +63,13 @@ function add_(n, list) {
   list = [].concat(list); if (!list.length) return;
   var s = sh_(n), at = s.getLastRow() + 1;
   s.getRange(at, 1, list.length, TABS[n].length).setValues(list.map(function (o) { return line_(n, o); }));
-  delete memo_[n];
+  delete memo_[n]; dirty_[n] = 1;
 }
-function put_(n, o) { sh_(n).getRange(o._r, 1, 1, TABS[n].length).setValues([line_(n, o)]); }
+function put_(n, o) { dirty_[n] = 1; sh_(n).getRange(o._r, 1, 1, TABS[n].length).setValues([line_(n, o)]); }
 function drop_(n, test) {
   var s = sh_(n);
   rows_(n).filter(test).map(function (o) { return o._r; }).sort(function (a, b) { return b - a; }).forEach(function (r) { s.deleteRow(r); });
-  delete memo_[n];
+  delete memo_[n]; dirty_[n] = 1;
 }
 function find_(n, k, v) { return rows_(n).filter(function (o) { return String(o[k]) === String(v); })[0]; }
 function id_() { return Utilities.getUuid().replace(/-/g, '').slice(0, 16); }
@@ -78,17 +96,19 @@ function doPost(e) {
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
 }
 function handle_(q) {
-  memo_ = {};
+  memo_ = {}; fast_ = null; dirty_ = {};
   if (q.a === 'start') return start_(q);
   if (q.a === 'verify') return verify_(q);
+  if (q.a === 'load') { quick_(); return load_(who_(q.t, q.app), q); }
   var me = who_(q.t, q.app);
-  if (q.a === 'load') return load_(me, q);
   if (q.a === 'photo') return photo_(me, q);
   var f = Object.prototype.hasOwnProperty.call(DO, q.a) && DO[q.a];
   if (!f) fail_('Unknown request.');
   var lock = LockService.getScriptLock(); lock.waitLock(20000);
-  try { memo_ = {}; me = who_(q.t, q.app); var r = f(me, q) || {}; SpreadsheetApp.flush(); if (q.a === 'signout') return { ok: true }; memo_ = {}; var s = load_(who_(q.t, q.app), q); s.result = r; return s; }
-  finally { lock.releaseLock(); }
+  try { memo_ = {}; me = who_(q.t, q.app); var r = f(me, q) || {}; commit_(); }
+  finally { if (Object.keys(dirty_).length) commit_(); lock.releaseLock(); }
+  if (q.a === 'signout') return { ok: true };
+  quick_(); var s = load_(who_(q.t, q.app), q); s.result = r; return s;
 }
 
 /* ---------- sign-in: email plus a one-time code, no passwords ---------- */
@@ -122,7 +142,7 @@ function verify_(q) {
     drop_('Sessions', function (s) { return s.expires < today_(); });
     add_('Sessions', { hash: hash_(t), kind: kind_(q.app), person: p.id, expires: new Date(Date.now() + SESSION_DAYS * 864e5).toISOString().slice(0, 10) });
     return { token: t };
-  } finally { lock.releaseLock(); }
+  } finally { commit_(); lock.releaseLock(); }
 }
 function who_(t, app) {
   var s = t && find_('Sessions', 'hash', hash_(String(t))), p;
@@ -343,14 +363,15 @@ function signups_(s, from, n, teamEdited) {
       return [name(m.team), (on_(m.joined) ? 'Signed in' : 'Added. Can sign in now.') + bad, m.id];
     });
     add_('Members', add); s.getRange(from, 5, n, 3).setValues(out.map(function (r) { return r.map(cell_); }));
-  } finally { lock.releaseLock(); }
+  } finally { commit_(); lock.releaseLock(); }
 }
-function onSignup(e) { var s = e.range.getSheet(), a = Math.max(2, e.range.getRow()), z = e.range.getLastRow(), c = e.range.getColumn(); if (s.getIndex() === 1) signups_(s, a, z - a + 1, c <= 5 && e.range.getLastColumn() >= 5); }
+function onSignup(e) { book_ = SpreadsheetApp.openById(prop_('DB')); var s = e.range.getSheet(), a = Math.max(2, e.range.getRow()), z = e.range.getLastRow(), c = e.range.getColumn(); if (s.getIndex() === 1) signups_(s, a, z - a + 1, c <= 5 && e.range.getLastColumn() >= 5); }
 /** Once an hour: picks up anything missed and shows team changes made in the app. */
 function syncSignups() { var s = list_(); if (s) { teamList_(s); signups_(s, 2, s.getLastRow() - 1, false); } }
 function teamList_(s) { memo_ = {}; s.getRange(2, 5, 999, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(rows_('Teams').map(function (t) { return t.name; }), true).setAllowInvalid(false).build()); }
 /** Run once to create the sign-up sheet. */
 function makeSignups() {
+  PropertiesService.getScriptProperties().setProperty('DB', SpreadsheetApp.getActive().getId());
   if (!list_()) {
     var ss = SpreadsheetApp.create('TC sign-ups', 1000, 7), s = ss.getSheets()[0]; s.setName('Sign-ups');
     s.getRange(1, 1, 1, 7).setValues([SU]).setFontWeight('bold').setBackground('#ff8633'); s.getRange(2, 1, 999, 4).setNumberFormat('@'); s.getRange(2, 5, 999, 2).setBackground('#f1e9da');
@@ -377,7 +398,7 @@ function send_(me, t, x) { var n = blast_(me, t, x); add_('Posts', { id: id_(), 
 /** Runs every minute: reads new texts to the studio number, then sends what is waiting. */
 function tick() {
   var lock = LockService.getScriptLock(); if (!lock.tryLock(5000)) return;
-  try { memo_ = {}; if ((prop_('TEXTING') || 'OFF').toUpperCase() !== 'OFF') inbound_(); outbound_(); } finally { lock.releaseLock(); }
+  try { memo_ = {}; if ((prop_('TEXTING') || 'OFF').toUpperCase() !== 'OFF') inbound_(); outbound_(); } finally { commit_(); lock.releaseLock(); }
 }
 function rc_(path, opt) {
   var c = CacheService.getScriptCache(), t = c.get('rc');
@@ -461,6 +482,7 @@ function setup() {
   if (!rows_('Teams').length) add_('Teams', [['base', 'Team Base', 'BASE', '#2f9e44'], ['push', 'Team Push', 'PUSH', '#ff6a13'], ['allout', 'Team All Out', 'ALLOUT', '#d6242b'], ['tread', 'Team Tread', 'TREAD', '#2374c6'], ['row', 'Team Row', 'ROW', '#8b4fc2'], ['floor', 'Team Floor', 'FLOOR', '#b58a00']].map(function (t) { return { id: t[0], name: t[1], keyword: t[2], color: t[3] }; }));
   // The person who owns the Sheet is the first manager. They add everyone else in the management app.
   if (!rows_('Staff').length) add_('Staff', { id: id_(), email: email_(Session.getEffectiveUser().getEmail()), name: 'Studio owner', role: 'manager', team: '', phone: '', active: true });
+  commit_();
 }
 function startTimer() { ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'tick') ScriptApp.deleteTrigger(t); }); ScriptApp.newTrigger('tick').timeBased().everyMinutes(1).create(); }
 function purge() {
@@ -468,5 +490,5 @@ function purge() {
   if (ui.alert('Delete all member info?', 'This removes every member, post, text and note. It cannot be undone.', ui.ButtonSet.YES_NO) !== ui.Button.YES) return;
   var su = list_(); if (su && su.getLastRow() > 1) su.getRange(2, 1, su.getLastRow() - 1, 7).clearContent();
   ['Members', 'States', 'Posts', 'Comments', 'Cheers', 'Photos', 'Outreach', 'Outbox', 'Texts', 'Replies'].forEach(function (n) { memo_ = {}; drop_(n, function () { return true; }); });
-  memo_ = {}; drop_('Sessions', function (s) { return s.kind === 'member'; });
+  memo_ = {}; drop_('Sessions', function (s) { return s.kind === 'member'; }); commit_();
 }

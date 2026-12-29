@@ -55,3 +55,6 @@ test('the sign-up sheet adds people and keeps teams even',()=>{const{g,m,id,N}=m
  const len=S().length;m('remove',{m:mem('fixed@example.com').id});A.equal(S().length,len-1);A.ok(!JSON.stringify(S()).includes('fixed@'));
  g.ctx.syncSignups();A.match(m('load').signups,/docs.google.com/);A.ok(!g.call({a:'load',app:'member',t:N}).signups);
  const r=m('member',{em:'auto@example.com',team:'auto'});A.match(r.result.team,/^Team /);m('emails',{list:['q1@example.com','q2@example.com']});A.ok(mem('q1@example.com').t&&mem('q2@example.com').t)});
+test('repeat views are quick and never out of date',()=>{const{g,m,N,R,D}=mk(),L=t=>g.call({a:'load',app:'member',t});L(N);g.reads.n=0;L(N);L(R);A.equal(g.reads.n,0,'served from the copy');
+ for(let i=0;i<5;i++){g.call({a:'post',app:'member',t:N,team:'push',text:'n'+i});A.equal(L(R).posts[0].x,'n'+i)}const p=L(R).posts[0];g.call({a:'cheer',app:'member',t:R,id:p.id});A.equal(L(N).posts[0].ch,1);g.call({a:'del',app:'staff',t:D,id:p.id});A.equal(L(N).posts.length,4);
+ g.sheets.Teams.rows[1][1]='Renamed';g.forward(121000);A.equal(L(N).teams[0].n,'Renamed','hand edits show within two minutes');g.call({a:'signout',app:'member',t:R});A.ok(L(R).signin)});
