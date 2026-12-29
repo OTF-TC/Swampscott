@@ -262,6 +262,12 @@ var DO = {
     (q.list || []).slice(0, 500).forEach(function (e) { e = email_(e); if (/^\S+@\S+\.\S+$/.test(e) && !have[e]) { have[e] = 1; add.push({ id: id_(), email: e, texts: false, joined: false, scan1: false, scan2: false }); } });
     add_('Members', add); return { added: add.length };
   },
+  member: function (me, q) {
+    mgrOnly_(me); var e = email_(q.em); if (!/^\S+@\S+\.\S+$/.test(e)) fail_('Enter a full email address.');
+    if (find_('Members', 'email', e)) fail_('That email is already on the list.');
+    if (q.team) team_(q.team);
+    add_('Members', { id: id_(), email: e, name: str_(q.n, 40), team: q.team || '', texts: false, joined: false, scan1: false, scan2: false });
+  },
   remove: function (me, q) { mgrOnly_(me); forget_([member_(me, q.m).id]); },
   staff: function (me, q) {
     mgrOnly_(me); var e = email_(q.em), n = str_(q.n, 40), role = q.role, p = q.id ? find_('Staff', 'id', q.id) : null;
