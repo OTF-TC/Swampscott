@@ -14,7 +14,7 @@ var STUDIO = 'OTF Swampscott', SITE = 'https://otf-tc.github.io/Swampscott/';
 var TABS = {
   Teams: ['id', 'name', 'keyword', 'color'],
   Staff: ['id', 'email', 'name', 'role', 'team', 'phone', 'active', 'invited'],
-  Members: ['id', 'email', 'name', 'phone', 'team', 'texts', 'joined', 'scan1', 'scan2', 'flag', 'consentAt'],
+  Members: ['id', 'email', 'name', 'phone', 'team', 'texts', 'joined', 'scan1', 'scan2', 'flag', 'consentAt', 'invited'],
   States: ['id', 'json', 'updated'],
   Posts: ['id', 'team', 'authorId', 'author', 'staff', 'at', 'text', 'photo', 'pinned', 'texted'],
   Comments: ['id', 'post', 'authorId', 'author', 'at', 'text'],
@@ -218,7 +218,7 @@ function load_(me, q) {
   out.mem = see.map(function (m) {
     var s = st[m.id] || {}, w = counts_(s), own = mgr_(me) || m.team === me.team;
     var o = { id: m.id, n: m.name || (mgr_(me) ? m.email : 'Not signed in yet'), t: m.team, j: on_(m.joined), sms: on_(m.texts), s1: on_(m.scan1), fs: on_(m.scan2), flag: m.flag, w: w };
-    if (mgr_(me)) o.em = m.email;
+    if (mgr_(me)) { o.em = m.email; o.inv = m.invited || ''; }
     if (own) o.five = s.five || {};
     if (me.role === 'coach' && m.team === me.team && s.goal) o.goal = s.goal;
     return o;
@@ -274,7 +274,7 @@ var DO = {
     else if (!on_(m.joined)) { m.name = nm; if (yes) m.phone = ph; m.texts = yes; m.consentAt = yes ? now_() : ''; if (!m.team) m.team = balance_()(); put_('Members', m); }
     var st = state_(m.id), g = GOALS[q.goal];
     if (g && !st.goal) { st.goal = { p: q.goal }; var r = find_('States', 'id', m.id), o = { id: m.id, json: JSON.stringify(st), updated: now_() }; if (r) { o._r = r._r; put_('States', o); } else add_('States', o); }
-    var c = CacheService.getScriptCache(), k = 'w' + hash_(e), sent = !!c.get(k) || welcome_(m); if (sent) c.put(k, '1', 600);
+    var sent = m.invited && m.invited !== 'wait' && Date.now() - Date.parse(m.invited) < 600000 ? true : hello_(m); put_('Members', m = Object.assign(find_('Members', 'id', m.id), { invited: m.invited }));
     var n = Math.max(1, s.getLastRow() - 1), ids = s.getRange(2, 7, n, 1).getValues().map(function (r) { return r[0]; }), at = ids.indexOf(m.id) + 2, day = Utilities.formatDate(new Date(), TZ, 'MMM d'), team = find_('Teams', 'id', m.team);
     if (at < 2) { at = s.getLastRow() + 1; s.getRange(at, 1, 1, 7).setValues([[up(f), up(l), e, yes ? ph : '', team ? team.name : '', on_(m.joined) ? 'Signed in' : 'Added. Can sign in now.', m.id].map(cell_)]); }
     s.getRange(at, 8, 1, 5).setValues([[yes ? 'Yes' : 'No', OPTIONS[q.option], g || 'Undecided', day, sent ? day : WAIT].map(cell_)]);
@@ -321,14 +321,22 @@ var DO = {
   emails: function (me, q) {
     mgrOnly_(me); var have = {}, add = [], next = balance_(); rows_('Members').forEach(function (m) { have[m.email] = 1; });
     (q.list || []).slice(0, 500).forEach(function (e) { e = email_(e); if (/^\S+@\S+\.\S+$/.test(e) && !have[e]) { have[e] = 1; add.push({ id: id_(), email: e, team: next(), texts: false, joined: false, scan1: false, scan2: false }); } });
-    add_('Members', add); return { added: add.length };
+    // The first few go out now. The hourly check sends the rest, so a long list does not hold up the app.
+    var sent = 0; add.forEach(function (m, i) { if (i < 15 && hello_(m)) sent++; else m.invited = 'wait'; });
+    add_('Members', add); return { added: add.length, sent: sent };
   },
   member: function (me, q) {
     mgrOnly_(me); var e = email_(q.em); if (!/^\S+@\S+\.\S+$/.test(e)) fail_('Enter a full email address.');
     if (find_('Members', 'email', e)) fail_('That email is already on the list.');
     var t = q.team === 'auto' ? balance_()() : q.team || ''; if (t) team_(t);
-    add_('Members', { id: id_(), email: e, name: str_(q.n, 40), team: t, texts: false, joined: false, scan1: false, scan2: false });
-    return { team: t ? team_(t).name : '' };
+    var m = { id: id_(), email: e, name: str_(q.n, 40), team: t, texts: false, joined: false, scan1: false, scan2: false }, sent = hello_(m);
+    add_('Members', m); return { team: t ? team_(t).name : '', sent: sent };
+  },
+  /** Sends one member the app email, for anyone who was typed into the sheet or lost theirs. */
+  welcome: function (me, q) {
+    mgrOnly_(me); var m = member_(me, q.m); if (on_(m.joined)) fail_('They have already signed in.');
+    if (m.invited && m.invited !== 'wait' && Date.now() - Date.parse(m.invited) < 600000) fail_('An email just went out. Wait 10 minutes to send another.');
+    var sent = hello_(m); put_('Members', m); mailed_(m); return { sent: sent };
   },
   remove: function (me, q) { mgrOnly_(me); forget_([member_(me, q.m).id]); },
   staff: function (me, q) {
@@ -407,11 +415,22 @@ function signups_(s, from, n, teamEdited) {
 }
 function onSignup(e) { book_ = SpreadsheetApp.openById(prop_('DB')); var s = e.range.getSheet(), a = Math.max(2, e.range.getRow()), z = e.range.getLastRow(), c = e.range.getColumn(); if (s.getIndex() === 1) signups_(s, a, z - a + 1, c <= 5 && e.range.getLastColumn() >= 5); }
 /** Once an hour: picks up anything missed and shows team changes made in the app. */
-function syncSignups() { var s = list_(); if (s) { teamList_(s); signups_(s, 2, s.getLastRow() - 1, false); resend_(s); } }
-/** Sends app emails that could not go out earlier, such as after the daily limit. */
-function resend_(s) {
-  var n = s.getLastRow() - 1; if (n < 1) return; memo_ = {};
-  s.getRange(2, 7, n, 6).getValues().forEach(function (r, i) { if (r[5] !== WAIT) return; var m = find_('Members', 'id', r[0]); if (m && welcome_(m)) s.getRange(i + 2, 12, 1, 1).setValues([[cell_(Utilities.formatDate(new Date(), TZ, 'MMM d'))]]); });
+function syncSignups() { var s = list_(); if (s) { teamList_(s); signups_(s, 2, s.getLastRow() - 1, false); } resend_(); }
+/** Sends the app emails still waiting, such as the rest of a long list or any held back by the daily limit. Locks for one person at a time so the apps stay usable. */
+function resend_() {
+  memo_ = {}; fast_ = null; var ids = rows_('Members').filter(function (m) { return m.invited === 'wait'; }).map(function (m) { return m.id; }), lock = LockService.getScriptLock(), stop = false;
+  ids.slice(0, 80).forEach(function (id) {
+    if (stop) return; lock.waitLock(30000);
+    try { memo_ = {}; var m = find_('Members', 'id', id); if (!m || m.invited !== 'wait') return; if (on_(m.joined)) m.invited = ''; else if (!hello_(m)) { stop = true; return; } put_('Members', m); mailed_(m); }
+    finally { commit_(); lock.releaseLock(); }
+  });
+}
+/** Emails the app link and notes when, or marks it to be sent later. */
+function hello_(m) { var ok = welcome_(m); m.invited = ok ? now_() : 'wait'; return ok; }
+/** Shows the email date in the sign-up sheet if the person has a row there. */
+function mailed_(m) {
+  var s = list_(), n = s ? s.getLastRow() - 1 : 0; if (n < 1 || s.getMaxColumns() < SU.length || !m.invited) return;
+  s.getRange(2, 7, n, 1).getValues().forEach(function (r, i) { if (r[0] === m.id) s.getRange(i + 2, 12, 1, 1).setValues([[cell_(m.invited === 'wait' ? WAIT : Utilities.formatDate(new Date(m.invited), TZ, 'MMM d'))]]); });
 }
 function teamList_(s) { memo_ = {}; s.getRange(2, 5, 999, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(rows_('Teams').map(function (t) { return t.name; }), true).setAllowInvalid(false).build()); }
 /** Run once to create the sign-up sheet. */

@@ -33,6 +33,8 @@ On the iPad, open `/signup/` in Safari and choose Share > Add to Home Screen. Op
 
 Each person goes on the smallest team, into the sign-up sheet, and gets an email with the app link. If the daily email limit is reached, the sheet says `Waiting` and the email goes out within an hour of the limit resetting.
 
+People added in the management app are emailed the app link too. People typed straight into the sheet are not. Use Send email next to their name in Sign-ups.
+
 ## Turn on GitHub Pages
 
 Settings > Pages > Deploy from a branch > `main`, folder `/ (root)`.
