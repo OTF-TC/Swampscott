@@ -5,6 +5,7 @@
  * Script Properties used:
  *   TEXTING       OFF (default), TEST or ON
  *   TEST_NUMBERS  comma-separated numbers that may receive texts in TEST mode
+ *   SIGNUPS       id of the sign-up sheet, filled in by makeSignups
  *   RC_CLIENT_ID, RC_CLIENT_SECRET, RC_JWT, RC_NUMBER   RingCentral app and studio number
  */
 var TZ = 'America/New_York', START = '2027-01-25', DAYS = 56, SESSION_DAYS = 90, CODE_MIN = 10;
@@ -190,6 +191,7 @@ function load_(me, q) {
   out.texting = (prop_('TEXTING') || 'OFF').toUpperCase(); out.number = prop_('RC_NUMBER');
   out.waiting = rows_('Outbox').filter(function (o) { return o.status === 'waiting'; }).length;
   if (mgr_(me)) { var seen = {}; rows_('Sessions').forEach(function (s) { if (s.kind === 'staff') seen[s.person] = 1; }); }
+  if (mgr_(me) && prop_('SIGNUPS')) out.signups = 'https://docs.google.com/spreadsheets/d/' + prop_('SIGNUPS');
   if (mgr_(me)) out.staff = rows_('Staff').map(function (s) { return { inv: s.invited || '', seen: !!seen[s.id], id: s.id, em: s.email, n: s.name, role: s.role, t: s.team, ph: s.phone, on: on_(s.active) }; });
   if (!q.have && typeof CONTENT !== 'undefined') out.content = { CN: CONTENT.CN, FC: CONTENT.FC, EM: CONTENT.EM, SC: CONTENT.SC, ST: CONTENT.ST, XI: mgr_(me) ? CONTENT.XI : null };
   return out;
@@ -258,15 +260,16 @@ var DO = {
   desk: function (me, q) { staffOnly_(me); var m = find_('Members', 'id', q.m); if (!m) fail_('Member not found.'); if (q.k === 'flag') m.flag = m.flag ? '' : 'Missed a planned class'; else if (q.k === 's1') m.scan1 = !on_(m.scan1); else if (q.k === 'fs') m.scan2 = !on_(m.scan2); else fail_('Not allowed.'); put_('Members', m); },
   assign: function (me, q) { mgrOnly_(me); var m = member_(me, q.m); if (q.team) team_(q.team); m.team = q.team || ''; put_('Members', m); },
   emails: function (me, q) {
-    mgrOnly_(me); var have = {}, add = []; rows_('Members').forEach(function (m) { have[m.email] = 1; });
-    (q.list || []).slice(0, 500).forEach(function (e) { e = email_(e); if (/^\S+@\S+\.\S+$/.test(e) && !have[e]) { have[e] = 1; add.push({ id: id_(), email: e, texts: false, joined: false, scan1: false, scan2: false }); } });
+    mgrOnly_(me); var have = {}, add = [], next = balance_(); rows_('Members').forEach(function (m) { have[m.email] = 1; });
+    (q.list || []).slice(0, 500).forEach(function (e) { e = email_(e); if (/^\S+@\S+\.\S+$/.test(e) && !have[e]) { have[e] = 1; add.push({ id: id_(), email: e, team: next(), texts: false, joined: false, scan1: false, scan2: false }); } });
     add_('Members', add); return { added: add.length };
   },
   member: function (me, q) {
     mgrOnly_(me); var e = email_(q.em); if (!/^\S+@\S+\.\S+$/.test(e)) fail_('Enter a full email address.');
     if (find_('Members', 'email', e)) fail_('That email is already on the list.');
-    if (q.team) team_(q.team);
-    add_('Members', { id: id_(), email: e, name: str_(q.n, 40), team: q.team || '', texts: false, joined: false, scan1: false, scan2: false });
+    var t = q.team === 'auto' ? balance_()() : q.team || ''; if (t) team_(t);
+    add_('Members', { id: id_(), email: e, name: str_(q.n, 40), team: t, texts: false, joined: false, scan1: false, scan2: false });
+    return { team: t ? team_(t).name : '' };
   },
   remove: function (me, q) { mgrOnly_(me); forget_([member_(me, q.m).id]); },
   staff: function (me, q) {
@@ -290,6 +293,7 @@ var DO = {
   team: function (me, q) { mgrOnly_(me); var t = team_(q.id), n = str_(q.n, 30), w = str_(q.w, 12).toUpperCase().replace(/[^A-Z]/g, ''); if (!n || !w) fail_('Enter a team name and a one-word text keyword.'); if (['ALL', 'SEND', 'CANCEL', 'STOP', 'START', 'TEAMS', 'HELP', 'END', 'QUIT'].indexOf(w) >= 0 || rows_('Teams').some(function (o) { return o.id !== t.id && String(o.keyword).toUpperCase() === w; })) fail_('Choose a different keyword.'); t.name = n; t.keyword = w; put_('Teams', t); }
 };
 function forget_(ids) {
+  unlist_(ids);
   var h = {}; ids.forEach(function (i) { h[i] = 1; }); var gone = {}, ph = {}, nums = {};
   rows_('Members').forEach(function (m) { if (h[m.id] && m.phone) nums[m.phone] = 1; });
   rows_('Posts').forEach(function (p) { if (h[p.authorId]) { gone[p.id] = 1; if (p.photo) ph[p.photo] = 1; } });
@@ -297,6 +301,66 @@ function forget_(ids) {
   drop_('Comments', function (c) { return gone[c.post] || h[c.authorId]; }); drop_('Cheers', function (c) { return gone[c.post] || h[c.who]; });
   drop_('Outreach', function (o) { return h[o.member]; }); drop_('Replies', function (r) { return h[r.member]; }); drop_('States', function (s) { return h[s.id]; });
   drop_('Outbox', function (o) { return nums[o.to]; }); drop_('Sessions', function (s) { return s.kind === 'member' && h[s.person]; }); drop_('Members', function (m) { return h[m.id]; });
+}
+
+/* ---------- sign-up sheet: a separate Google Sheet that staff type into ---------- */
+var SU = ['First name', 'Last initial', 'Email', 'Mobile', 'Team', 'Status', 'ID'];
+/** Hands out teams one at a time, always the smallest, so the teams stay even. */
+function balance_() {
+  var T = rows_('Teams').map(function (t) { return t.id; }), n = {}; T.forEach(function (t) { n[t] = 0; });
+  rows_('Members').forEach(function (m) { if (m.team in n) n[m.team]++; });
+  return function () { var b = T.reduce(function (a, t) { return n[t] < n[a] ? t : a; }, T[0]); if (b) n[b]++; return b || ''; };
+}
+function list_() { var id = prop_('SIGNUPS'); if (!id) return null; try { return SpreadsheetApp.openById(id).getSheets()[0]; } catch (e) { console.error('Sign-up sheet: ' + e); return null; } }
+function unlist_(ids) {
+  var s = list_(); if (!s || s.getLastRow() < 2) return;
+  s.getRange(2, 7, s.getLastRow() - 1, 1).getValues().map(function (r, i) { return ids.indexOf(r[0]) >= 0 ? i + 2 : 0; }).filter(Boolean).reverse().forEach(function (r) { s.deleteRow(r); });
+}
+/** Reads rows from the sign-up sheet into the app, then writes back each person's team and status. */
+function signups_(s, from, n, teamEdited) {
+  if (n < 1) return; var lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    memo_ = {}; var next = balance_(), M = rows_('Members'), T = rows_('Teams'), add = [], ids = {}, all = s.getRange(2, 7, Math.max(1, s.getLastRow() - 1), 1).getValues();
+    all.forEach(function (r, i) { if (r[0]) ids[r[0]] = i + 2; });
+    var name = function (id) { var t = T.filter(function (t) { return t.id === id; })[0]; return t ? t.name : ''; };
+    var out = s.getRange(from, 1, n, 7).getValues().map(function (r, i) {
+      var row = from + i, e = email_(r[2]), ph = phone_(r[3]), f = str_(r[0], 24), l = str_(r[1], 1).toUpperCase(), id = str_(r[6], 40), t = T.filter(function (t) { return t.name === r[4]; })[0], m;
+      var nm = f ? f[0].toUpperCase() + f.slice(1) + (l ? ' ' + l + '.' : '') : '', bad = String(r[3]).trim() && !ph ? ' Check the mobile number.' : '';
+      if (!e) return [r[4], id ? 'Email is missing. Still in the app.' : f || l || String(r[3]).trim() ? 'Add an email' : '', id];
+      if (!/^\S+@\S+\.\S+$/.test(e)) return [r[4], 'Check the email', id];
+      if (id) {
+        m = M.filter(function (x) { return x.id === id; })[0]; if (!m) return [r[4], 'Removed from the app. Use a new row to add them again.', id];
+        if (m.email !== e) { if (M.some(function (x) { return x.email === e; })) return [name(m.team), 'That email is already on the list', id]; m.email = e; m._x = 1; }
+        if (!on_(m.joined)) { if (nm && m.name !== nm) { m.name = nm; m._x = 1; } if (ph && String(m.phone) !== ph) { m.phone = ph; m._x = 1; } }
+        if (teamEdited && t && t.id !== m.team) { m.team = t.id; m._x = 1; }
+        if (m._x && m._r) put_('Members', m);
+      } else {
+        m = M.filter(function (x) { return x.email === e; })[0];
+        if (m && ids[m.id] && ids[m.id] !== row) return [name(m.team), 'Already on row ' + ids[m.id], ''];
+        if (!m) { m = { id: id_(), email: e, name: nm, phone: ph, team: t ? t.id : next(), texts: false, joined: false, scan1: false, scan2: false }; M.push(m); add.push(m); }
+        ids[m.id] = row;
+      }
+      return [name(m.team), (on_(m.joined) ? 'Signed in' : 'Added. Can sign in now.') + bad, m.id];
+    });
+    add_('Members', add); s.getRange(from, 5, n, 3).setValues(out.map(function (r) { return r.map(cell_); }));
+  } finally { lock.releaseLock(); }
+}
+function onSignup(e) { var s = e.range.getSheet(), a = Math.max(2, e.range.getRow()), z = e.range.getLastRow(), c = e.range.getColumn(); if (s.getIndex() === 1) signups_(s, a, z - a + 1, c <= 5 && e.range.getLastColumn() >= 5); }
+/** Once an hour: picks up anything missed and shows team changes made in the app. */
+function syncSignups() { var s = list_(); if (s) { teamList_(s); signups_(s, 2, s.getLastRow() - 1, false); } }
+function teamList_(s) { memo_ = {}; s.getRange(2, 5, 999, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(rows_('Teams').map(function (t) { return t.name; }), true).setAllowInvalid(false).build()); }
+/** Run once to create the sign-up sheet. */
+function makeSignups() {
+  if (!list_()) {
+    var ss = SpreadsheetApp.create('TC sign-ups', 1000, 7), s = ss.getSheets()[0]; s.setName('Sign-ups');
+    s.getRange(1, 1, 1, 7).setValues([SU]).setFontWeight('bold').setBackground('#ff8633'); s.getRange(2, 1, 999, 4).setNumberFormat('@'); s.getRange(2, 5, 999, 2).setBackground('#f1e9da');
+    s.setFrozenRows(1); [140, 100, 260, 140, 150, 300].forEach(function (w, i) { s.setColumnWidth(i + 1, w); }); s.hideColumns(7);
+    s.getRange(1, 5).setNote('Fills in by itself with the smallest team. Choose another team to move someone.'); s.getRange(1, 6).setNote('Fills in by itself.');
+    PropertiesService.getScriptProperties().setProperty('SIGNUPS', ss.getId()); teamList_(s);
+  }
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (/^(onSignup|syncSignups)$/.test(t.getHandlerFunction())) ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('onSignup').forSpreadsheet(prop_('SIGNUPS')).onEdit().create(); ScriptApp.newTrigger('syncSignups').timeBased().everyHours(1).create();
+  console.log('Sign-up sheet: https://docs.google.com/spreadsheets/d/' + prop_('SIGNUPS'));
 }
 
 /* ---------- team texts ---------- */
@@ -386,7 +450,7 @@ function outbound_() {
 }
 
 /* ---------- setup, run from the sheet's TC menu ---------- */
-function onOpen() { SpreadsheetApp.getUi().createMenu('TC app').addItem('1. Set up the sheet', 'setup').addItem('2. Start the text checker', 'startTimer').addItem('Delete all member info', 'purge').addToUi(); }
+function onOpen() { SpreadsheetApp.getUi().createMenu('TC app').addItem('1. Set up the sheet', 'setup').addItem('2. Start the text checker', 'startTimer').addItem('3. Make the sign-up sheet', 'makeSignups').addItem('Delete all member info', 'purge').addToUi(); }
 function setup() {
   var ss = SpreadsheetApp.getActive();
   Object.keys(TABS).forEach(function (n) {
@@ -402,6 +466,7 @@ function startTimer() { ScriptApp.getProjectTriggers().forEach(function (t) { if
 function purge() {
   var ui = SpreadsheetApp.getUi();
   if (ui.alert('Delete all member info?', 'This removes every member, post, text and note. It cannot be undone.', ui.ButtonSet.YES_NO) !== ui.Button.YES) return;
+  var su = list_(); if (su && su.getLastRow() > 1) su.getRange(2, 1, su.getLastRow() - 1, 7).clearContent();
   ['Members', 'States', 'Posts', 'Comments', 'Cheers', 'Photos', 'Outreach', 'Outbox', 'Texts', 'Replies'].forEach(function (n) { memo_ = {}; drop_(n, function () { return true; }); });
   memo_ = {}; drop_('Sessions', function (s) { return s.kind === 'member'; });
 }

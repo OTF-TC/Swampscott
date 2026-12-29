@@ -22,6 +22,10 @@ The pages here are public code with no personal information in them. All names, 
 
 When `Code.gs` changes later, choose Deploy > Manage deployments > Edit > New version. The address stays the same.
 
+## Sign-up sheet
+
+Run `makeSignups` once (TC app > 3). It creates a separate Google Sheet named `TC sign-ups`. Type a name, email and mobile number, and the person goes on the smallest team and into the app within seconds. Share this sheet with staff, never the `TC database` sheet, which holds private notes and goals.
+
 ## Turn on GitHub Pages
 
 Settings > Pages > Deploy from a branch > `main`, folder `/ (root)`.

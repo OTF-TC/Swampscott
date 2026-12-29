@@ -24,7 +24,7 @@ async function api(a,q={}){
 function take(r){if(r.join){S.stage='join';return}
  if(!r.me)return;S.stage='in';if(r.content)CT={...CT,...r.content,XI:r.content.XI||''};
  T=r.teams.map(t=>({...t,pair:[t.coach,t.sa].filter(Boolean).join(' and ')||'No leaders yet'}));
- for(const k of['me','mem','posts','today','out','texts','replies','texting','number','waiting','staff'])if(r[k]!==undefined)S[k]=r[k];
+ for(const k of['me','mem','posts','today','out','texts','replies','texting','number','waiting','staff','signups'])if(r[k]!==undefined)S[k]=r[k];
  if(r.st&&!Object.keys(dirty).length&&!saving)S.st={wk:{},ww:{},log:{},bm:{},five:{},goal:{p:'muscle'},hb:{n:[],d:{}},...r.st};
  if(r.st&&!S.st)S.st=r.st;
  const ok=[...teams().map(t=>t.id),'all'];if(!ok.includes(S.team))S.team=S.me.team||T[0]?.id||'all'}
