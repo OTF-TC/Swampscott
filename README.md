@@ -1,0 +1,47 @@
+# Transformation Challenge apps, OTF Swampscott
+
+| App | Who uses it | Address |
+| --- | --- | --- |
+| Transformation Challenge | Members | `otf-tc.github.io/Swampscott/` |
+| Challenge coach and SA | Coaches and SAs | `otf-tc.github.io/Swampscott/staff/` |
+| Challenge management | Studio managers | `otf-tc.github.io/Swampscott/manage/` |
+
+The pages here are public code with no personal information in them. All names, emails, phone numbers, posts and notes live in a private Google Sheet. The script in `backend/Code.gs` checks who is signed in before it returns anything.
+
+**Never add these to this repository:** member lists, phone numbers, keys, or `Content.gs` (confidential staff material).
+
+## Set up the database
+
+1. Create a Google Sheet in the account that will own the data and send the sign-in emails. Name it `TC database` and keep it private.
+2. Open Extensions > Apps Script. Replace the starter code with `backend/Code.gs`.
+3. Add a second script file named `Content` and paste in the private `Content.gs`.
+4. In Project Settings, set the time zone to New York.
+5. Reload the Sheet. Choose TC app > 1. Set up the sheet. Approve access, then enter the first manager's email and name.
+6. In Apps Script, choose Deploy > New deployment > Web app. Execute as **Me**. Who has access: **Anyone**. Copy the address that ends in `/exec`.
+7. Paste that address into `shared/config.js` between the quotes.
+
+When `Code.gs` changes later, choose Deploy > Manage deployments > Edit > New version. The address stays the same.
+
+## Turn on GitHub Pages
+
+Settings > Pages > Deploy from a branch > `main`, folder `/ (root)`.
+
+## Connect RingCentral
+
+1. Register the Swampscott number for business texting in the RingCentral admin portal. It must be approved first.
+2. At developers.ringcentral.com, create a private REST API app with JWT sign-in and these permissions: SMS, Read Accounts, Read Messages.
+3. Create a JWT credential for the user who owns the studio number.
+4. In Apps Script, open Project Settings > Script Properties and add `RC_CLIENT_ID`, `RC_CLIENT_SECRET`, `RC_JWT` and `RC_NUMBER`.
+5. Add `TEST_NUMBERS` with your own mobile number and `TEXTING` set to `TEST`.
+6. In the Sheet, choose TC app > 2. Start the text checker. Send a few test messages.
+7. When everything looks right, change `TEXTING` to `ON`.
+
+The checker runs once a minute and sends up to 30 texts each time, so a message to 80 people takes about three minutes. Members get texts from 8 AM to 9 PM only.
+
+## After the challenge
+
+In the Sheet, choose TC app > Delete all member info. This cannot be undone.
+
+## Test
+
+`node --test test/backend.test.js` checks the backend. `node test/browser.js` runs all three apps and needs Playwright. Both use made-up people and send nothing.

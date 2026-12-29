@@ -1,0 +1,6 @@
+private/
+Content.gs
+*.csv
+*.xls*
+node_modules/
+.DS_Store
