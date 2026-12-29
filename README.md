@@ -4,6 +4,7 @@
 | --- | --- | --- |
 | Transformation Challenge | Members | `otf-tc.github.io/Swampscott/` |
 | Challenge coach and SA | Coaches and SAs | `otf-tc.github.io/Swampscott/staff/` |
+| Sign-up iPad | Members, at the front desk | `otf-tc.github.io/Swampscott/signup/` |
 | Challenge management | Studio managers | `otf-tc.github.io/Swampscott/manage/` |
 
 The pages here are public code with no personal information in them. All names, emails, phone numbers, posts and notes live in a private Google Sheet. The script in `backend/Code.gs` checks who is signed in before it returns anything.
@@ -25,6 +26,12 @@ When `Code.gs` changes later, choose Deploy > Manage deployments > Edit > New ve
 ## Sign-up sheet
 
 Run `makeSignups` once (TC app > 3). It creates a separate Google Sheet named `TC sign-ups`. Type a name, email and mobile number, and the person goes on the smallest team and into the app within seconds. Share this sheet with staff, never the `TC database` sheet, which holds private notes and goals.
+
+## Sign-up iPad
+
+On the iPad, open `/signup/` in Safari and choose Share > Add to Home Screen. Open it from the Home Screen and sign in once with a manager's email and code. That sign-in lasts 90 days and can only add people. It cannot open the management app or show anyone's information. Do not sign in to the management app on the same iPad. To sign the iPad out, open `/signup/?reset`.
+
+Each person goes on the smallest team, into the sign-up sheet, and gets an email with the app link. If the daily email limit is reached, the sheet says `Waiting` and the email goes out within an hour of the limit resetting.
 
 ## Turn on GitHub Pages
 
@@ -48,4 +55,4 @@ In the Sheet, choose TC app > Delete all member info. This cannot be undone.
 
 ## Test
 
-`node --test test/backend.test.js` checks the backend. `node test/browser.js` runs all three apps and needs Playwright. Both use made-up people and send nothing.
+`node --test test/backend.test.js` checks the backend. `node test/browser.js` runs all four pages and needs Playwright. Both use made-up people and send nothing.
