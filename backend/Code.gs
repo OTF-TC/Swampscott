@@ -36,6 +36,11 @@ function sh_(n) { return (book_ = book_ || SpreadsheetApp.getActive()).getSheetB
  */
 var QUICK = ['Teams', 'Staff', 'Members', 'States', 'Posts', 'Comments', 'Cheers', 'Outreach', 'Outbox', 'Texts', 'Replies', 'Sessions'];
 function quick_() { memo_ = {}; fast_ = CacheService.getScriptCache().getAll(QUICK.map(function (n) { return 'v:' + n; }).concat(QUICK.map(function (n) { return 'd:' + n; }))); }
+/** Runs every 10 minutes in the daytime to refresh the copies, so nobody waits for them after a quiet spell. Also picks up changes typed into the database by hand. */
+function warm() {
+  if (Number(Utilities.formatDate(new Date(), TZ, 'H')) < 4) return;
+  memo_ = {}; fast_ = CacheService.getScriptCache().getAll(QUICK.map(function (n) { return 'v:' + n; })); QUICK.forEach(rows_);
+}
 function commit_() {
   SpreadsheetApp.flush(); var v = {}; Object.keys(dirty_).forEach(function (n) { v['v:' + n] = Utilities.getUuid(); });
   if (Object.keys(v).length) CacheService.getScriptCache().putAll(v, 21600); dirty_ = {};
@@ -45,7 +50,7 @@ function rows_(n) {
   var ver = fast_ && (fast_['v:' + n] || '0');
   if (fast_ && fast_['d:' + n]) { var d = JSON.parse(fast_['d:' + n]); if (d.v === ver) return (memo_[n] = d.r); }
   var r = read_(n);
-  if (fast_ && QUICK.indexOf(n) >= 0) try { CacheService.getScriptCache().put('d:' + n, JSON.stringify({ v: ver, r: r }), 120); } catch (e) { /* too big to copy, which is fine */ }
+  if (fast_ && QUICK.indexOf(n) >= 0) try { CacheService.getScriptCache().put('d:' + n, JSON.stringify({ v: ver, r: r }), 900); } catch (e) { /* too big to copy, which is fine */ }
   return r;
 }
 function read_(n) {
@@ -98,15 +103,15 @@ function doPost(e) {
 function handle_(q) {
   memo_ = {}; fast_ = null; dirty_ = {};
   if (q.a === 'start') return start_(q);
-  if (q.a === 'verify') return verify_(q);
+  if (q.a === 'verify') { var v = verify_(q); quick_(); return Object.assign(load_(who_(v.token, q.app), q), v); }
   if (q.a === 'load') { quick_(); return load_(who_(q.t, q.app), q); }
-  var me = who_(q.t, q.app);
+  quick_(); var me = who_(q.t, q.app); // checked again below, inside the lock, without the copies
   if (me.kind === 'kiosk' && q.a !== 'register' && q.a !== 'signout') fail_('Not allowed.');
   if (q.a === 'photo') return photo_(me, q);
   var f = Object.prototype.hasOwnProperty.call(DO, q.a) && DO[q.a];
   if (!f) fail_('Unknown request.');
   var lock = LockService.getScriptLock(); lock.waitLock(20000);
-  try { memo_ = {}; me = who_(q.t, q.app); var r = f(me, q) || {}; commit_(); }
+  try { memo_ = {}; fast_ = null; me = who_(q.t, q.app); var r = f(me, q) || {}; commit_(); }
   finally { if (Object.keys(dirty_).length) commit_(); lock.releaseLock(); }
   if (q.a === 'signout') return { ok: true };
   if (me.kind === 'kiosk') return { ok: true, result: r };
@@ -445,8 +450,8 @@ function makeSignups() {
   }
   var L = list_(), x = SU.length - L.getMaxColumns(); if (x > 0) L.insertColumnsAfter(L.getMaxColumns(), x); // the last five columns are filled in by the sign-up iPad
   L.getRange(1, 1, 1, SU.length).setValues([SU]).setFontWeight('bold').setBackground('#ff8633');
-  ScriptApp.getProjectTriggers().forEach(function (t) { if (/^(onSignup|syncSignups)$/.test(t.getHandlerFunction())) ScriptApp.deleteTrigger(t); });
-  ScriptApp.newTrigger('onSignup').forSpreadsheet(prop_('SIGNUPS')).onEdit().create(); ScriptApp.newTrigger('syncSignups').timeBased().everyHours(1).create();
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (/^(onSignup|syncSignups|warm)$/.test(t.getHandlerFunction())) ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('onSignup').forSpreadsheet(prop_('SIGNUPS')).onEdit().create(); ScriptApp.newTrigger('syncSignups').timeBased().everyHours(1).create(); ScriptApp.newTrigger('warm').timeBased().everyMinutes(10).create();
   console.log('Sign-up sheet: https://docs.google.com/spreadsheets/d/' + prop_('SIGNUPS'));
 }
 

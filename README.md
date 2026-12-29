@@ -35,6 +35,10 @@ Each person goes on the smallest team, into the sign-up sheet, and gets an email
 
 People added in the management app are emailed the app link too. People typed straight into the sheet are not. Use Send email next to their name in Sign-ups.
 
+## Speed
+
+Each app keeps the last screen on the person's own device and shows it while fresh data loads. Signing out deletes it. `warm` runs every 10 minutes from 4 AM to midnight to keep the database quick to read, and `makeSignups` starts it. Changes typed straight into `TC database` can take up to 15 minutes to show.
+
 ## Turn on GitHub Pages
 
 Settings > Pages > Deploy from a branch > `main`, folder `/ (root)`.

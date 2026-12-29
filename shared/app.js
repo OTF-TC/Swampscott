@@ -1,7 +1,11 @@
 'use strict';
 // APP, TABS and TITLE come from the page's own script. V holds one function per page of the menu.
 const $=i=>document.getElementById(i),E=s=>String(s??'').replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
-const KEY='tc.'+APP,store={get:()=>{try{return localStorage.getItem(KEY)}catch{return S.tok}},set:v=>{S.tok=v;try{v?localStorage.setItem(KEY,v):localStorage.removeItem(KEY)}catch{}}};
+const KEY='tc.'+APP,store={get:()=>{try{return localStorage.getItem(KEY)}catch{return S.tok}},set:v=>{S.tok=v;snap.clear();try{v?localStorage.setItem(KEY,v):localStorage.removeItem(KEY)}catch{}}};
+/** The last screen this person saw, kept on their own device so the app opens at once while fresh data loads. Signing out deletes it. Staff-only guide content is never kept. */
+const snap={k:KEY+'.last',clear(){try{localStorage.removeItem(this.k)}catch{}},
+ save(r){try{const{content,result,token,...d}=r;localStorage.setItem(this.k,JSON.stringify({at:Date.now(),d}))}catch{this.clear()}},
+ get(){try{const s=JSON.parse(localStorage.getItem(this.k));if(s&&s.d.me&&Date.now()-s.at<6048e5)return{...s.d,today:new Date().toLocaleDateString('en-CA',{timeZone:'America/New_York'})}}catch{}this.clear();return null}};
 let S={stage:'load',view:TABS[0][0],team:'',pf:'all',q:'',sort:'need',lf:{},tf:{},open:'',d:{},also:false,img:null,sel:'',posts:[],mem:[],out:[],me:{},today:'',er:''};
 let T=[],CT={CN:[],FC:'',EM:[],SC:[],ST:[],XI:''};
 const ALL={id:'all',n:'Everyone',w:'ALL',c:'#8a7f78'},NONE={id:'',n:'No team yet',c:'#8a7f78',pair:''},tm=i=>T.find(t=>t.id===i)||(i==='all'?ALL:NONE);
@@ -21,7 +25,7 @@ async function api(a,q={}){
  let r;try{r=await(await fetch(API,{method:'POST',body:JSON.stringify({a,app:APP,t:store.get(),have:CT.CN.length?1:0,...q}),signal:ctl.signal})).json()}catch{throw Error('No connection. Check your internet and try again.')}finally{clearTimeout(to)}
  if(r.signin){store.set('');S.stage='mail';render()}
  if(r.error)throw Error(r.error);return r}
-function take(r){if(r.join){S.stage='join';S.pre=r.pre||{};return}
+function take(r,old){S.old=!!old;if(!old&&r.me)snap.save(r);if(r.join){S.stage='join';S.pre=r.pre||{};return}
  if(!r.me)return;S.stage='in';if(r.content)CT={...CT,...r.content,XI:r.content.XI||''};
  T=r.teams.map(t=>({...t,pair:[t.coach,t.sa].filter(Boolean).join(' and ')||'No leaders yet'}));
  for(const k of['me','mem','posts','today','out','texts','replies','texting','number','waiting','staff','signups'])if(r[k]!==undefined)S[k]=r[k];
@@ -93,7 +97,7 @@ const LOGIN=()=>`<div class="hero">${SCENE}<div><h2>Eight weeks. One team.</h2><
 const sub=async(f,fn)=>{const b=f.querySelector('.go');b.disabled=true;$('er').textContent='';try{await fn()}catch(e){if($('er'))$('er').textContent=e.message}finally{b.disabled=false}};
 const FORMS={
  mail:f=>sub(f,async()=>{S.em=$('em').value.trim().toLowerCase();await api('start',{email:S.em});S.stage='code';render();$('cd').focus()}),
- code:f=>sub(f,async()=>{const r=await api('verify',{email:S.em,code:$('cd').value.trim()});store.set(r.token);take(await api('load'));render()}),
+ code:f=>sub(f,async()=>{const r=await api('verify',{email:S.em,code:$('cd').value.trim()});store.set(r.token);take(r.me||r.join?r:await api('load'));render()}),
  join:f=>sub(f,async()=>{take(await api('join',{first:$('fn').value,last:$('li').value,phone:$('ph').value,ok:$('ok').checked}));render()}),
  cm:f=>{const i=f.querySelector('input'),x=i.value.trim();if(x)act('comment',{id:f.dataset.v,text:x}).then(r=>{if(r){delete S.d[i.id];render()}})}};
 
@@ -101,7 +105,8 @@ const FORMS={
 function mark(){for(let i=0;i<4;i++){const R=[...document.querySelectorAll(`[data-r="${i}"]`)],m=Math.max(...R.map(e=>parseFloat(e.value)||0));R.forEach(e=>e.classList.toggle('mx',m>0&&parseFloat(e.value)===m))}}
 const pics={};function photos(){document.querySelectorAll('img[data-ph]').forEach(async i=>{const k=i.dataset.ph;try{pics[k]??=api('photo',{id:k}).then(r=>r.data);i.src=await pics[k]}catch{delete pics[k];i.alt='Photo did not load'}})}
 function render(){const a=document.activeElement,f=a?.id,at=a&&/^(text|search|tel|textarea)$/.test(a.type)?a.selectionStart:null,inn=S.stage==='in';
- $('mw').hidden=!inn;$('cur').textContent=inn?TABS.find(k=>k[0]===S.view)[1]:'OTF Swampscott';
+ $('mw').hidden=!inn;$('cur').textContent=inn?TABS.find(k=>k[0]===S.view)[1]+(S.old?', updating…':''):'OTF Swampscott';$('main').inert=inn&&!!S.old; // look but don't change until the fresh data is in
+
  if(!inn){$('main').innerHTML=S.stage==='load'?'<p>Loading…</p>':LOGIN();return}
  $('sess').innerHTML=`<span class="mut">${E(me())}${S.me.team?', '+E(tm(S.me.team).n):''}</span>${btn('out','','Sign out')}`;
  $('nav').innerHTML=TABS.map(([k,l])=>btn('view',k,l,S.view===k?'aria-current="page"':'')).join('');
@@ -116,7 +121,7 @@ const A={view(v){S.view=v;S.open=''},team(v){S.team=v},back(){S.stage='mail'},no
  five(v){const m=(staff()?mem(S.sel).five:S.st.five).m;m[v]=m[v]?0:1;save('five',staff()?S.sel:'')},
  use(v){S.d.np=`Week ${+v+1}: ${W[v][0]}. ${W[v][2]}`;S.view='board'},
  post(){const x=(S.d.np||'').trim();if(!x&&!S.img)return;act('post',{team:S.team,text:x,photo:S.img||'',also:S.also}).then(r=>{if(r){delete S.d.np;S.img=null;S.also=false;render();toast(r.result.texted?`Posted. Texting ${mem_(r.result.texted)}.`:'Posted.')}});return 1},
- cheer(v){act('cheer',{id:v});return 1},pin(v){act('pin',{id:v});return 1},
+ cheer(v){const p=S.posts.find(p=>p.id===v);if(p){p.ch+=p.me?-1:1;p.me=!p.me;render()}act('cheer',{id:v});return 1},pin(v){act('pin',{id:v});return 1},
  del(v){if(S.sure!==v){S.sure=v;return}S.sure='';act('del',{id:v},'Deleted.');return 1}};
 function tog(o){$('mp').hidden=!o;$('mb').setAttribute('aria-expanded',o)}
 document.addEventListener('mousedown',e=>{if(e.target.closest('[data-at]'))e.preventDefault()});
@@ -130,4 +135,4 @@ async function shrink(file){const b=await createImageBitmap(file);let w=1000,q=.
 document.addEventListener('change',async e=>{const t=e.target;if(t.id==='also')S.also=t.checked;else if(t.id==='sel'){S.sel=t.value;render()}else if(t.id==='sort'){S.sort=t.value;render()}
  else if(t.id==='pic'&&t.files[0]){try{S.img=await shrink(t.files[0])}catch{toast('That photo could not be read. Try a JPEG or PNG.')}render()}});
 document.addEventListener('submit',e=>{e.preventDefault();const f=FORMS[e.target.dataset.f];if(f&&!busy)f(e.target)});
-async function boot(){if(!API||!store.get()){S.stage='mail';return render()}render();try{take(await api('load'))}catch(e){if(S.stage==='load'){$('main').innerHTML=`<p>${E(e.message)}</p>`+btn('again','','Try again');A.again=()=>{location.reload();return 1};return}}render()}
+async function boot(){if(!API||!store.get()){S.stage='mail';return render()}const o=snap.get();if(o)take(o,1);render();try{take(await api('load'))}catch(e){if(S.old&&S.stage==='in')return toast('Showing saved info. '+e.message);if(S.stage==='load'){$('main').innerHTML=`<p>${E(e.message)}</p>`+btn('again','','Try again');A.again=()=>{location.reload();return 1};return}}render()}
