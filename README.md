@@ -16,7 +16,7 @@ The pages here are public code with no personal information in them. All names, 
 2. Open Extensions > Apps Script. Replace the starter code with `backend/Code.gs`.
 3. Add a second script file named `Content` and paste in the private `Content.gs`.
 4. In Project Settings, set the time zone to New York.
-5. Reload the Sheet. Choose TC app > 1. Set up the sheet. Approve access, then enter the first manager's email and name.
+5. Reload the Sheet. Choose TC app > 1. Set up the sheet. Approve access. The account that owns the Sheet becomes the first manager and can add everyone else in the management app.
 6. In Apps Script, choose Deploy > New deployment > Web app. Execute as **Me**. Who has access: **Anyone**. Copy the address that ends in `/exec`.
 7. Paste that address into `shared/config.js` between the quotes.
 

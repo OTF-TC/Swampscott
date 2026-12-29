@@ -368,7 +368,8 @@ function setup() {
   });
   memo_ = {};
   if (!rows_('Teams').length) add_('Teams', [['base', 'Team Base', 'BASE', '#2f9e44'], ['push', 'Team Push', 'PUSH', '#ff6a13'], ['allout', 'Team All Out', 'ALLOUT', '#d6242b'], ['tread', 'Team Tread', 'TREAD', '#2374c6'], ['row', 'Team Row', 'ROW', '#8b4fc2'], ['floor', 'Team Floor', 'FLOOR', '#b58a00']].map(function (t) { return { id: t[0], name: t[1], keyword: t[2], color: t[3] }; }));
-  if (!rows_('Staff').length) { var ui = SpreadsheetApp.getUi(), e = ui.prompt('First manager', 'Email address of the first manager. They can add everyone else in the management app.', ui.ButtonSet.OK_CANCEL), em = email_(e.getResponseText()); if (em) { var n = ui.prompt('First manager', 'Their first name.', ui.ButtonSet.OK_CANCEL).getResponseText(); add_('Staff', { id: id_(), email: em, name: str_(n, 40) || 'Manager', role: 'manager', team: '', phone: '', active: true }); } }
+  // The person who owns the Sheet is the first manager. They add everyone else in the management app.
+  if (!rows_('Staff').length) add_('Staff', { id: id_(), email: email_(Session.getEffectiveUser().getEmail()), name: 'Studio owner', role: 'manager', team: '', phone: '', active: true });
 }
 function startTimer() { ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'tick') ScriptApp.deleteTrigger(t); }); ScriptApp.newTrigger('tick').timeBased().everyMinutes(1).create(); }
 function purge() {
