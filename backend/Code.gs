@@ -8,10 +8,10 @@
  *   RC_CLIENT_ID, RC_CLIENT_SECRET, RC_JWT, RC_NUMBER   RingCentral app and studio number
  */
 var TZ = 'America/New_York', START = '2027-01-25', DAYS = 56, SESSION_DAYS = 90, CODE_MIN = 10;
-var STUDIO = 'OTF Swampscott';
+var STUDIO = 'OTF Swampscott', SITE = 'https://otf-tc.github.io/Swampscott/';
 var TABS = {
   Teams: ['id', 'name', 'keyword', 'color'],
-  Staff: ['id', 'email', 'name', 'role', 'team', 'phone', 'active'],
+  Staff: ['id', 'email', 'name', 'role', 'team', 'phone', 'active', 'invited'],
   Members: ['id', 'email', 'name', 'phone', 'team', 'texts', 'joined', 'scan1', 'scan2', 'flag', 'consentAt'],
   States: ['id', 'json', 'updated'],
   Posts: ['id', 'team', 'authorId', 'author', 'staff', 'at', 'text', 'photo', 'pinned', 'texted'],
@@ -131,6 +131,18 @@ function who_(t, app) {
   p.kind = s.kind; p.role = p.kind === 'member' ? 'member' : p.role; p._s = s.hash; return p;
 }
 
+/** Emails a staff member the link to their app. Returns false if Google could not send it. */
+function invite_(p) {
+  var m = p.role === 'manager', link = SITE + (m ? 'manage/' : 'staff/'), t = p.team ? find_('Teams', 'id', p.team) : null, what = m ? 'management app' : 'coach and SA app';
+  try {
+    MailApp.sendEmail({ to: p.email, name: STUDIO, subject: 'You have access to the Transformation Challenge ' + what, body: 'Hi ' + p.name.replace(/^Coach /, '') + ',\n\n' +
+      'You have been added to the Transformation Challenge ' + what + ' for ' + STUDIO + (t ? ', on ' + t.name : '') + '. ' + (m ? 'Use it to see who needs outreach, follow member progress and set up teams.' : 'Use it to post to your team, log check-ins and keep track of scans.') + '\n\n' +
+      'To sign in:\n1. Open ' + link + '\n2. Enter this email address: ' + p.email + '\n3. Enter the 6-digit code we email you. There is no password.\n\n' +
+      'If the code does not show up within a minute, check your spam folder, then ask a manager.\n\nThis app is for staff only, so please do not share the link with members.\n\n' + STUDIO });
+    return true;
+  } catch (e) { console.error(e && e.stack || e); return false; }
+}
+
 /* ---------- what each person is allowed to see ---------- */
 function mgr_(me) { return me.role === 'manager'; }
 function sees_(me, team) { return team === 'all' || mgr_(me) || team === me.team; }
@@ -177,7 +189,8 @@ function load_(me, q) {
   out.replies = rows_('Replies').filter(function (r) { return ids[r.member]; }).slice(-30).reverse().map(function (r) { return { m: r.member, ts: r.at, x: r.text }; });
   out.texting = (prop_('TEXTING') || 'OFF').toUpperCase(); out.number = prop_('RC_NUMBER');
   out.waiting = rows_('Outbox').filter(function (o) { return o.status === 'waiting'; }).length;
-  if (mgr_(me)) out.staff = rows_('Staff').map(function (s) { return { id: s.id, em: s.email, n: s.name, role: s.role, t: s.team, ph: s.phone, on: on_(s.active) }; });
+  if (mgr_(me)) { var seen = {}; rows_('Sessions').forEach(function (s) { if (s.kind === 'staff') seen[s.person] = 1; }); }
+  if (mgr_(me)) out.staff = rows_('Staff').map(function (s) { return { inv: s.invited || '', seen: !!seen[s.id], id: s.id, em: s.email, n: s.name, role: s.role, t: s.team, ph: s.phone, on: on_(s.active) }; });
   if (!q.have && typeof CONTENT !== 'undefined') out.content = { CN: CONTENT.CN, FC: CONTENT.FC, EM: CONTENT.EM, SC: CONTENT.SC, ST: CONTENT.ST, XI: mgr_(me) ? CONTENT.XI : null };
   return out;
 }
@@ -257,8 +270,16 @@ var DO = {
     if (q.ph && !phone_(q.ph)) fail_('Enter a 10-digit mobile number.');
     if (rows_('Staff').some(function (s) { return s.email === e && (!p || s.id !== p.id); })) fail_('That email is already on the staff list.');
     if (p && p.id === me.id && (role !== 'manager' || q.on === false)) fail_('You cannot remove your own access.');
-    var o = { id: p ? p.id : id_(), email: e, name: n, role: role, team: role === 'manager' ? '' : q.team, phone: phone_(q.ph), active: q.on !== false };
+    var o = { id: p ? p.id : id_(), email: e, name: n, role: role, team: role === 'manager' ? '' : q.team, phone: phone_(q.ph), active: q.on !== false, invited: p ? p.invited : '' }, r = {};
+    if (o.active && (!p || p.email !== o.email)) { r.invited = invite_(o); o.invited = r.invited ? now_() : ''; }
     if (p) { o._r = p._r; put_('Staff', o); if (!o.active || o.email !== p.email) drop_('Sessions', function (s) { return s.person === o.id; }); } else add_('Staff', o);
+    return r;
+  },
+  invite: function (me, q) {
+    mgrOnly_(me); var p = find_('Staff', 'id', q.id); if (!p || !on_(p.active)) fail_('Turn on their access first.');
+    if (p.invited && Date.now() - Date.parse(p.invited) < 600000) fail_('An invitation just went out. Wait 10 minutes to send another.');
+    if (!invite_(p)) fail_('The email could not be sent. Try again tomorrow or share the link yourself.');
+    p.invited = now_(); put_('Staff', p);
   },
   team: function (me, q) { mgrOnly_(me); var t = team_(q.id), n = str_(q.n, 30), w = str_(q.w, 12).toUpperCase().replace(/[^A-Z]/g, ''); if (!n || !w) fail_('Enter a team name and a one-word text keyword.'); if (['ALL', 'SEND', 'CANCEL', 'STOP', 'START', 'TEAMS', 'HELP', 'END', 'QUIT'].indexOf(w) >= 0 || rows_('Teams').some(function (o) { return o.id !== t.id && String(o.keyword).toUpperCase() === w; })) fail_('Choose a different keyword.'); t.name = n; t.keyword = w; put_('Teams', t); }
 };
@@ -364,7 +385,7 @@ function setup() {
   var ss = SpreadsheetApp.getActive();
   Object.keys(TABS).forEach(function (n) {
     var s = ss.getSheetByName(n) || ss.insertSheet(n);
-    if (s.getLastRow() === 0) { s.getRange(1, 1, 1, TABS[n].length).setValues([TABS[n]]); s.setFrozenRows(1); }
+    s.getRange(1, 1, 1, TABS[n].length).setValues([TABS[n]]); s.setFrozenRows(1);
   });
   memo_ = {};
   if (!rows_('Teams').length) add_('Teams', [['base', 'Team Base', 'BASE', '#2f9e44'], ['push', 'Team Push', 'PUSH', '#ff6a13'], ['allout', 'Team All Out', 'ALLOUT', '#d6242b'], ['tread', 'Team Tread', 'TREAD', '#2374c6'], ['row', 'Team Row', 'ROW', '#8b4fc2'], ['floor', 'Team Floor', 'FLOOR', '#b58a00']].map(function (t) { return { id: t[0], name: t[1], keyword: t[2], color: t[3] }; }));
